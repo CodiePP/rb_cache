@@ -1,0 +1,71 @@
+name: Forgejo CI Testing
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    container:
+      image: code.sbclab.net/elykseer/nixos:1.0.0
+      credentials:
+        username: ci_elykseer
+        password: ${{ secrets.PAT }}
+      env:
+        DOCKER_TLS_CERTDIR: ""
+
+    steps:
+      - name: intro
+        run: |
+          echo "🎉 The job was automatically triggered by a ${{ forgejo.event_name }} event.";
+          echo "🐧 This job is now running on a ${{ runner.os }} server hosted by Forgejo!";
+          echo "🔎 The name of your branch is ${{ forgejo.ref }} and your repository is ${{ forgejo.repository }}.";
+
+      - name: install node
+        run: nix-env -iA nixpkgs.nodejs_20
+
+      - name: Check out repository code
+        uses: https://data.forgejo.org/actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: compute dependencies cache hash
+        id: cache_hash
+        shell: bash
+        run: |
+          HASH=$(sha256sum <<< Cargo.* | cut -f 1 -d ' ')
+          echo "::set-output name=hash::$HASH"
+      - name: cache dependencies
+        id: caching
+        uses: actions/cache@v4
+        with:
+          key: ${{ steps.cache_hash.outputs.hash }}
+          path: |
+            ~/.cargo
+            target
+
+      - name: install dependencies
+        shell: nix-shell --run "{0}"
+        run: rustup default stable
+
+      - name: build project - crate
+        shell: nix-shell --run "{0}"
+        run: cargo build --lib
+
+      - name: lint with clippy
+        shell: nix-shell --run "{0}"
+        run: cargo clippy --lib -p rb_cache -- --no-deps
+
+      - name: check format code
+        shell: nix-shell --run "{0}"
+        run: cargo fmt --all -- --check
+
+      - name: test project
+        shell: nix-shell --run "{0}"
+        run: cargo test
+
+      - run: echo "🍏 This job's status is ${{ job.status }}."
