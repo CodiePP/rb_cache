@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::hash::Hash;
 
 /// A fixed-size ring buffer cache with LRU eviction policy.
-/// 
+///
 /// When the cache is full and a new item is inserted, the oldest item
 /// (least recently inserted) is evicted.
 pub struct RingBufferCache<K, V> {
@@ -23,12 +23,12 @@ where
     K: Eq + Hash + Clone,
 {
     /// Creates a new RingBufferCache with the specified capacity.
-    /// 
+    ///
     /// # Panics
     /// Panics if capacity is 0.
     pub fn new(capacity: usize) -> Self {
         assert!(capacity > 0, "Capacity must be greater than 0");
-        
+
         Self {
             capacity,
             map: HashMap::with_capacity(capacity),
@@ -39,10 +39,10 @@ where
     }
 
     /// Inserts a key-value pair into the cache.
-    /// 
+    ///
     /// If the cache is at capacity, evicts the oldest entry.
     /// If the key already exists, updates its value.
-    /// 
+    ///
     /// Returns the evicted key-value pair if eviction occurred.
     pub fn insert(&mut self, key: K, value: V) -> Option<(K, V)> {
         // Check if key already exists
@@ -139,7 +139,7 @@ mod tests {
     #[test]
     fn test_basic_insert_and_get() {
         let mut cache = RingBufferCache::new(3);
-        
+
         cache.insert(1, "one");
         cache.insert(2, "two");
         cache.insert(3, "three");
@@ -153,14 +153,14 @@ mod tests {
     #[test]
     fn test_eviction() {
         let mut cache = RingBufferCache::new(3);
-        
+
         cache.insert(1, "one");
         cache.insert(2, "two");
         cache.insert(3, "three");
 
         // This should evict key 1
         let evicted = cache.insert(4, "four");
-        
+
         assert_eq!(evicted, Some((1, "one")));
         assert_eq!(cache.len(), 3);
         assert_eq!(cache.get(&1), None);
@@ -170,13 +170,13 @@ mod tests {
     #[test]
     fn test_update_existing_key() {
         let mut cache = RingBufferCache::new(3);
-        
+
         cache.insert(1, "one");
         cache.insert(2, "two");
-        
+
         // Update existing key
         let evicted = cache.insert(1, "ONE");
-        
+
         assert_eq!(evicted, None);
         assert_eq!(cache.len(), 2);
         assert_eq!(cache.get(&1), Some(&"ONE"));
@@ -185,16 +185,16 @@ mod tests {
     #[test]
     fn test_multiple_evictions() {
         let mut cache = RingBufferCache::new(2);
-        
+
         cache.insert(1, 100);
         cache.insert(2, 200);
-        
+
         let evicted1 = cache.insert(3, 300);
         assert_eq!(evicted1, Some((1, 100)));
-        
+
         let evicted2 = cache.insert(4, 400);
         assert_eq!(evicted2, Some((2, 200)));
-        
+
         assert_eq!(cache.len(), 2);
         assert_eq!(cache.get(&3), Some(&300));
         assert_eq!(cache.get(&4), Some(&400));
@@ -203,10 +203,10 @@ mod tests {
     #[test]
     fn test_contains_key() {
         let mut cache = RingBufferCache::new(3);
-        
+
         cache.insert("key1", 1);
         cache.insert("key2", 2);
-        
+
         assert!(cache.contains_key(&"key1"));
         assert!(cache.contains_key(&"key2"));
         assert!(!cache.contains_key(&"key3"));
@@ -215,26 +215,26 @@ mod tests {
     #[test]
     fn test_get_mut() {
         let mut cache = RingBufferCache::new(3);
-        
+
         cache.insert(1, vec![1, 2, 3]);
-        
+
         if let Some(v) = cache.get_mut(&1) {
             v.push(4);
         }
-        
+
         assert_eq!(cache.get(&1), Some(&vec![1, 2, 3, 4]));
     }
 
     #[test]
     fn test_clear() {
         let mut cache = RingBufferCache::new(3);
-        
+
         cache.insert(1, "one");
         cache.insert(2, "two");
         cache.insert(3, "three");
-        
+
         cache.clear();
-        
+
         assert_eq!(cache.len(), 0);
         assert!(cache.is_empty());
         assert_eq!(cache.get(&1), None);
@@ -243,14 +243,17 @@ mod tests {
     #[test]
     fn test_with_string_keys_and_values() {
         let mut cache = RingBufferCache::new(2);
-        
+
         cache.insert(String::from("hello"), String::from("world"));
         cache.insert(String::from("foo"), String::from("bar"));
-        
-        assert_eq!(cache.get(&String::from("hello")), Some(&String::from("world")));
-        
+
+        assert_eq!(
+            cache.get(&String::from("hello")),
+            Some(&String::from("world"))
+        );
+
         cache.insert(String::from("baz"), String::from("qux"));
-        
+
         assert_eq!(cache.get(&String::from("hello")), None);
         assert_eq!(cache.get(&String::from("baz")), Some(&String::from("qux")));
     }
@@ -258,11 +261,11 @@ mod tests {
     #[test]
     fn test_iter() {
         let mut cache = RingBufferCache::new(3);
-        
+
         cache.insert(1, "one");
         cache.insert(2, "two");
         cache.insert(3, "three");
-        
+
         let items: Vec<_> = cache.iter().collect();
         assert_eq!(items.len(), 3);
     }
@@ -270,10 +273,10 @@ mod tests {
     #[test]
     fn test_capacity_one() {
         let mut cache = RingBufferCache::new(1);
-        
+
         cache.insert(1, "one");
         assert_eq!(cache.get(&1), Some(&"one"));
-        
+
         let evicted = cache.insert(2, "two");
         assert_eq!(evicted, Some((1, "one")));
         assert_eq!(cache.get(&2), Some(&"two"));
