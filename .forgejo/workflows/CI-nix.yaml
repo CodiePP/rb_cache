@@ -58,7 +58,7 @@ jobs:
 
       - name: lint with clippy
         shell: nix-shell --run "{0}"
-        run: cargo clippy --lib -p rb_cache -- --no-deps
+        run: cargo clippy --lib -p rb-cache -- --no-deps
 
       - name: check format code
         shell: nix-shell --run "{0}"
