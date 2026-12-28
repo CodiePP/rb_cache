@@ -3,19 +3,26 @@ use std::hash::Hash;
 
 /// A fixed-size ring buffer cache with LRU eviction policy.
 ///
-/// When the cache is full and a new item is inserted, the oldest item
-/// (least recently inserted) is evicted.
+/// When the cache is full and a new item is inserted, the least recently used
+/// item is evicted. `insert`, `get` and `get_mut` count as use;
+/// `contains_key` and `iter` do not.
 pub struct RingBufferCache<K, V> {
     /// Maximum capacity of the cache
     capacity: usize,
-    /// HashMap for O(1) lookups
-    map: HashMap<K, V>,
-    /// Ring buffer to track insertion order
-    ring: Vec<Option<K>>,
-    /// Current position in the ring buffer
+    /// Index into `nodes` for each key
+    map: HashMap<K, usize>,
+    /// Entries, linked into a ring from most to least recently used.
+    /// Single entries are never removed, so there are no holes.
+    nodes: Vec<Node<K, V>>,
+    /// Most recently used entry (0 when empty); its `prev` is the least recently used
     head: usize,
-    /// Number of elements currently in the cache
-    size: usize,
+}
+
+struct Node<K, V> {
+    key: K,
+    value: V,
+    prev: usize,
+    next: usize,
 }
 
 impl<K, V> RingBufferCache<K, V>
@@ -32,56 +39,61 @@ where
         Self {
             capacity,
             map: HashMap::with_capacity(capacity),
-            ring: vec![None; capacity],
+            nodes: Vec::with_capacity(capacity),
             head: 0,
-            size: 0,
         }
     }
 
     /// Inserts a key-value pair into the cache.
     ///
-    /// If the cache is at capacity, evicts the oldest entry.
+    /// If the cache is at capacity, evicts the least recently used entry.
     /// If the key already exists, updates its value.
     ///
     /// Returns the evicted key-value pair if eviction occurred.
     pub fn insert(&mut self, key: K, value: V) -> Option<(K, V)> {
-        // Check if key already exists
-        if self.map.contains_key(&key) {
-            self.map.insert(key, value);
+        if let Some(&i) = self.map.get(&key) {
+            self.nodes[i].value = value;
+            self.touch(i);
             return None;
         }
 
-        let mut evicted = None;
-
-        // If at capacity, evict the oldest entry
-        if self.size == self.capacity {
-            if let Some(old_key) = self.ring[self.head].take() {
-                if let Some(old_value) = self.map.remove(&old_key) {
-                    evicted = Some((old_key, old_value));
-                }
-            }
-        } else {
-            self.size += 1;
+        if self.nodes.len() < self.capacity {
+            let i = self.nodes.len();
+            self.nodes.push(Node {
+                key: key.clone(),
+                value,
+                prev: i,
+                next: i,
+            });
+            self.link_before_head(i);
+            self.head = i;
+            self.map.insert(key, i);
+            return None;
         }
 
-        // Insert new entry
-        self.ring[self.head] = Some(key.clone());
-        self.map.insert(key, value);
+        // Full: reuse the least recently used slot. It already sits just before
+        // the head, so moving the head onto it needs no relinking.
+        let i = self.nodes[self.head].prev;
+        let node = &mut self.nodes[i];
+        let old_key = std::mem::replace(&mut node.key, key.clone());
+        let old_value = std::mem::replace(&mut node.value, value);
+        self.head = i;
+        self.map.remove(&old_key);
+        self.map.insert(key, i);
 
-        // Move head forward
-        self.head = (self.head + 1) % self.capacity;
-
-        evicted
+        Some((old_key, old_value))
     }
 
-    /// Gets a reference to the value associated with the key.
-    pub fn get(&self, key: &K) -> Option<&V> {
-        self.map.get(key)
+    /// Gets a reference to the value and marks the entry as most recently used.
+    pub fn get(&mut self, key: &K) -> Option<&V> {
+        self.get_mut(key).map(|value| &*value)
     }
 
-    /// Gets a mutable reference to the value associated with the key.
+    /// Gets a mutable reference to the value and marks the entry as most recently used.
     pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
-        self.map.get_mut(key)
+        let i = *self.map.get(key)?;
+        self.touch(i);
+        Some(&mut self.nodes[i].value)
     }
 
     /// Checks if the cache contains the specified key.
@@ -91,12 +103,12 @@ where
 
     /// Returns the number of elements in the cache.
     pub fn len(&self) -> usize {
-        self.size
+        self.nodes.len()
     }
 
     /// Returns true if the cache is empty.
     pub fn is_empty(&self) -> bool {
-        self.size == 0
+        self.nodes.is_empty()
     }
 
     /// Returns the maximum capacity of the cache.
@@ -107,14 +119,35 @@ where
     /// Clears all entries from the cache.
     pub fn clear(&mut self) {
         self.map.clear();
-        self.ring.fill(None);
+        self.nodes.clear();
         self.head = 0;
-        self.size = 0;
     }
 
-    /// Returns an iterator over the cache entries.
+    /// Returns an iterator over the cache entries, in no particular order.
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.map.iter()
+        self.nodes.iter().map(|node| (&node.key, &node.value))
+    }
+
+    /// Moves entry `i` to the most recently used position.
+    fn touch(&mut self, i: usize) {
+        if i == self.head {
+            return;
+        }
+        let Node { prev, next, .. } = self.nodes[i];
+        self.nodes[prev].next = next;
+        self.nodes[next].prev = prev;
+        self.link_before_head(i);
+        self.head = i;
+    }
+
+    /// Links the detached entry `i` into the ring, just before the head.
+    fn link_before_head(&mut self, i: usize) {
+        let head = self.head;
+        let tail = self.nodes[head].prev;
+        self.nodes[i].prev = tail;
+        self.nodes[i].next = head;
+        self.nodes[tail].next = i;
+        self.nodes[head].prev = i;
     }
 }
 
@@ -254,8 +287,65 @@ mod tests {
 
         cache.insert(String::from("baz"), String::from("qux"));
 
-        assert_eq!(cache.get(&String::from("hello")), None);
+        // "hello" was just read, so "foo" is the one evicted
+        assert_eq!(cache.get(&String::from("foo")), None);
         assert_eq!(cache.get(&String::from("baz")), Some(&String::from("qux")));
+    }
+
+    #[test]
+    fn test_get_protects_from_eviction() {
+        let mut cache = RingBufferCache::new(2);
+
+        cache.insert(1, "one");
+        cache.insert(2, "two");
+        cache.get(&1);
+
+        assert_eq!(cache.insert(3, "three"), Some((2, "two")));
+    }
+
+    #[test]
+    fn test_against_simple_model() {
+        for capacity in 1..=4 {
+            let mut cache = RingBufferCache::new(capacity);
+            // Most recently used first
+            let mut model: Vec<(u32, u32)> = Vec::new();
+            let mut seed = 1u32;
+
+            for step in 0..5_000 {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                let key = (seed >> 16) % 7;
+                let found = model.iter().position(|&(k, _)| k == key);
+
+                match (seed >> 24) % 16 {
+                    0 => {
+                        cache.clear();
+                        model.clear();
+                    }
+                    1..=2 => assert_eq!(cache.contains_key(&key), found.is_some()),
+                    3..=8 => {
+                        let expected = found.map(|i| {
+                            let entry = model.remove(i);
+                            model.insert(0, entry);
+                            entry.1
+                        });
+                        assert_eq!(cache.get(&key).copied(), expected);
+                    }
+                    _ => {
+                        let evicted = match found {
+                            Some(i) => {
+                                model.remove(i);
+                                None
+                            }
+                            None if model.len() == capacity => model.pop(),
+                            None => None,
+                        };
+                        model.insert(0, (key, step));
+                        assert_eq!(cache.insert(key, step), evicted);
+                    }
+                }
+                assert_eq!(cache.len(), model.len());
+            }
+        }
     }
 
     #[test]
