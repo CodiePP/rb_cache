@@ -11,9 +11,9 @@ jobs:
     name: test
     runs-on: ubuntu-latest
     container:
-      image: code.sbclab.net/elykseer/nixos:1.0.0
+      image: ${{ vars.NIXOS_IMAGE }}
       credentials:
-        username: ci_elykseer
+        username: ${{ secrets.REGISTRY_USER }}
         password: ${{ secrets.PAT }}
       env:
         DOCKER_TLS_CERTDIR: ""
@@ -25,9 +25,6 @@ jobs:
           echo "🐧 This job is now running on a ${{ runner.os }} server hosted by Forgejo!";
           echo "🔎 The name of your branch is ${{ forgejo.ref }} and your repository is ${{ forgejo.repository }}.";
 
-      - name: install node
-        run: nix-env -iA nixpkgs.nodejs_20
-
       - name: Check out repository code
         uses: https://data.forgejo.org/actions/checkout@v4
         with:
@@ -37,8 +34,8 @@ jobs:
         id: cache_hash
         shell: bash
         run: |
-          HASH=$(sha256sum <<< Cargo.* | cut -f 1 -d ' ')
-          echo "::set-output name=hash::$HASH"
+          HASH=$(cat Cargo.* | sha256sum | cut -f 1 -d ' ')
+          echo "hash=$HASH" >> "$FORGEJO_OUTPUT"
       - name: cache dependencies
         id: caching
         uses: actions/cache@v4
